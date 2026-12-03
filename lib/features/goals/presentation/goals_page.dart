@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -9,11 +11,12 @@ import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/service_providers.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../core/widgets/empty_state_card.dart';
+import '../../../core/widgets/lanjo_ui.dart';
 import '../../../core/widgets/swipe_action_card.dart';
 import '../domain/goal_service.dart';
 
-/// Saving Goals page with virtual allocation, savings wallet transfers,
-/// and swipe-to-edit/delete (FR-11).
+/// Saving Goals page with monthly commitment locking in Safe-to-Spend,
+/// real-time period contribution tracking, and swipe-to-edit/delete (FR-11).
 class GoalsPage extends ConsumerWidget {
   const GoalsPage({super.key});
 
@@ -25,6 +28,11 @@ class GoalsPage extends ConsumerWidget {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final targetCtrl = TextEditingController(
       text: existing != null ? existing.targetAmount.toString() : '',
+    );
+    final commitmentCtrl = TextEditingController(
+      text: (existing != null && existing.monthlyCommitment > 0)
+          ? existing.monthlyCommitment.toString()
+          : '',
     );
     DateTime? targetDate = existing?.targetDate;
     final isEditing = existing != null;
@@ -49,6 +57,18 @@ class GoalsPage extends ConsumerWidget {
                   controller: targetCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'Nominal Target (Rp)'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: commitmentCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Komitmen Nabung / Bulan (Rp)',
+                    hintText: 'Contoh: 500000',
+                    helperText:
+                        'Seperti tagihan: nominal ini langsung dipotong dari Safe-to-Spend tiap bulan agar tidak terpakai belanja.',
+                    helperMaxLines: 3,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 ListTile(
@@ -93,6 +113,8 @@ class GoalsPage extends ConsumerWidget {
             FilledButton(
               onPressed: () async {
                 final target = int.tryParse(targetCtrl.text.trim()) ?? 0;
+                final commitment =
+                    int.tryParse(commitmentCtrl.text.trim()) ?? 0;
                 if (nameCtrl.text.trim().isEmpty || target <= 0) return;
                 final svc = ref.read(goalServiceProvider);
                 if (isEditing) {
@@ -100,6 +122,7 @@ class GoalsPage extends ConsumerWidget {
                     goalId: existing.id,
                     name: nameCtrl.text.trim(),
                     targetAmount: target,
+                    monthlyCommitment: commitment,
                     targetDate: targetDate,
                     clearTargetDate: targetDate == null,
                   );
@@ -107,6 +130,7 @@ class GoalsPage extends ConsumerWidget {
                   await svc.createGoal(
                     name: nameCtrl.text.trim(),
                     targetAmount: target,
+                    monthlyCommitment: commitment,
                     targetDate: targetDate,
                   );
                 }
@@ -124,12 +148,18 @@ class GoalsPage extends ConsumerWidget {
   Future<void> _showContributeDialog(
     BuildContext context,
     WidgetRef ref,
-    GoalRecord goal,
-  ) async {
+    GoalRecord goal, {
+    int? suggestedAmount,
+    int? freeFunds,
+  }) async {
     final wallets = ref.read(activeWalletsProvider);
     if (wallets.isEmpty) return;
 
-    final amtCtrl = TextEditingController();
+    final amtCtrl = TextEditingController(
+      text: (suggestedAmount != null && suggestedAmount > 0)
+          ? suggestedAmount.toString()
+          : '',
+    );
     var walletId = wallets.first.id;
     String? savingsWalletId;
     var isVirtual = true;
@@ -138,16 +168,49 @@ class GoalsPage extends ConsumerWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
-          title: Text('Tabung ke ${goal.name}'),
+          title: Text('Setor ke ${goal.name}'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextField(
                   controller: amtCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Nominal (Rp)'),
+                  decoration: InputDecoration(
+                    labelText: 'Nominal disetor bulan ini (Rp)',
+                    helperText: freeFunds != null && freeFunds > 0
+                        ? 'Sisa dana bebas periode ini: ${MoneyFormatter.format(freeFunds)}'
+                        : null,
+                  ),
                 ),
+                if ((suggestedAmount != null && suggestedAmount > 0) ||
+                    (freeFunds != null && freeFunds > 0)) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (suggestedAmount != null && suggestedAmount > 0)
+                        ActionChip(
+                          label: Text(
+                            'Komitmen ${MoneyFormatter.formatCompact(suggestedAmount)}',
+                          ),
+                          onPressed: () =>
+                              amtCtrl.text = suggestedAmount.toString(),
+                        ),
+                      if (freeFunds != null &&
+                          freeFunds > 0 &&
+                          freeFunds != suggestedAmount)
+                        ActionChip(
+                          label: Text(
+                            'Sisa Dana ${MoneyFormatter.formatCompact(freeFunds)}',
+                          ),
+                          onPressed: () => amtCtrl.text = freeFunds.toString(),
+                        ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
@@ -166,8 +229,10 @@ class GoalsPage extends ConsumerWidget {
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Alokasi virtual'),
-                  subtitle: const Text('Tandai dana tanpa transfer antarwallet'),
+                  title: const Text('Alokasi virtual (tanpa transfer)'),
+                  subtitle: const Text(
+                    'Dana tetap di dompet ini namun terkunci di luar Safe-to-Spend.',
+                  ),
                   value: isVirtual,
                   onChanged: (v) => setState(() => isVirtual = v),
                 ),
@@ -218,7 +283,7 @@ class GoalsPage extends ConsumerWidget {
                   }
                 }
               },
-              child: const Text('Simpan'),
+              child: const Text('Konfirmasi Setor'),
             ),
           ],
         ),
@@ -259,7 +324,13 @@ class GoalsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(appDatabaseProvider);
+    final sts = ref.watch(safeToSpendProvider).valueOrNull;
+    final settings = ref.watch(appSettingsProvider).valueOrNull;
+    final period = ArusDateUtils.currentFinancialPeriod(
+      paydayDay: settings?.paydayDay,
+    );
     final goalsStream = db.select(db.goals).watch();
+    final contribStream = db.select(db.goalContributions).watch();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Target Tabungan')),
@@ -278,103 +349,203 @@ class GoalsPage extends ConsumerWidget {
               child: EmptyStateCard(
                 icon: LucideIcons.piggyBank,
                 title: 'Belum ada target tabungan',
-                subtitle: 'Buat target tabungan dan pantau progresnya setiap bulan.',
+                subtitle:
+                    'Atur target & komitmen nabung bulanan agar langsung diamankan dari Safe-to-Spend.',
                 actionLabel: 'Buat Target',
                 onAction: () => _showGoalFormDialog(context, ref),
               ),
             );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
-            itemCount: goals.length + 1,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Text(
-                  'Geser kartu ke kiri untuk Edit / Hapus target tabungan.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                );
+
+          return StreamBuilder<List<GoalContributionRecord>>(
+            stream: contribStream,
+            builder: (context, contribSnap) {
+              final savedByGoal = <String, int>{};
+              for (final c
+                  in contribSnap.data ?? const <GoalContributionRecord>[]) {
+                if (c.createdAt.isBefore(period.start) ||
+                    !c.createdAt.isBefore(period.endExclusive)) {
+                  continue;
+                }
+                savedByGoal[c.goalId] = (savedByGoal[c.goalId] ?? 0) + c.amount;
               }
-              final g = goals[index - 1];
-              final ratio = g.targetAmount > 0
-                  ? (g.currentAmount / g.targetAmount).clamp(0.0, 1.0)
-                  : 0.0;
-              final monthly = GoalService.monthlyNeeded(g);
-              return SwipeActionCard(
-                onEdit: () => _showGoalFormDialog(context, ref, existing: g),
-                onDelete: () => _confirmDeleteGoal(context, ref, g),
-                child: Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
+              final totalMonthlyCommitment = goals
+                  .where((g) => g.status == 'active')
+                  .fold<int>(0, (s, g) => s + g.monthlyCommitment);
+
+              return ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                itemCount: goals.length + 1,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                g.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                ),
+                        LanjoSurface(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const LanjoIconBox(
+                                    icon: LucideIcons.lock,
+                                    color: ArusColors.income,
+                                    size: 36,
+                                    iconSize: 16,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      totalMonthlyCommitment > 0
+                                          ? 'Komitmen Rutin: ${MoneyFormatter.format(totalMonthlyCommitment)} / bulan'
+                                          : 'Tabungan Terhubung ke Safe-to-Spend',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall
+                                          ?.copyWith(fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            Text(
-                              '${(ratio * 100).round()}%',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: ArusColors.income,
+                              const SizedBox(height: 6),
+                              Text(
+                                'Setoran bulanan otomatis dikunci seperti tagihan sehingga mengurangi jatah belanja harian. Ketuk Konfirmasi Setor saat menabung atau saat tutup bulan dari sisa gaji.',
+                                style: Theme.of(context).textTheme.bodySmall,
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        LinearProgressIndicator(
-                          value: ratio,
-                          minHeight: 10,
-                          borderRadius: BorderRadius.circular(5),
-                          color: ArusColors.income,
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '${MoneyFormatter.format(g.currentAmount)} / ${MoneyFormatter.format(g.targetAmount)}',
-                        ),
-                        if (monthly > 0)
-                          Text(
-                            'Kebutuhan menabung: ${MoneyFormatter.format(monthly)} / bulan',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            FilledButton.tonal(
-                              onPressed: () =>
-                                  _showContributeDialog(context, ref, g),
-                              child: const Text('Tambah Dana'),
-                            ),
-                            const SizedBox(width: 8),
-                            if (g.currentAmount > 0)
-                              TextButton(
-                                onPressed: () async {
-                                  await ref.read(goalServiceProvider).withdraw(
-                                        goalId: g.id,
-                                        amount: g.currentAmount,
-                                      );
-                                  ref.invalidate(safeToSpendProvider);
-                                },
-                                child: const Text('Tarik Dana'),
+                          'Geser kartu ke kiri untuk Edit / Hapus target tabungan.',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
-                          ],
                         ),
                       ],
+                    );
+                  }
+
+                  final g = goals[index - 1];
+                  final ratio = g.targetAmount > 0
+                      ? (g.currentAmount / g.targetAmount).clamp(0.0, 1.0)
+                      : 0.0;
+                  final savedThisPeriod = math.max(0, savedByGoal[g.id] ?? 0);
+                  final monthlyTarget = g.monthlyCommitment > 0
+                      ? math.min(
+                          g.monthlyCommitment,
+                          math.max(0, g.targetAmount - g.currentAmount) +
+                              savedThisPeriod,
+                        )
+                      : GoalService.monthlyNeeded(g);
+                  final remainingThisPeriod =
+                      math.max(0, monthlyTarget - savedThisPeriod);
+
+                  return SwipeActionCard(
+                    onEdit: () =>
+                        _showGoalFormDialog(context, ref, existing: g),
+                    onDelete: () => _confirmDeleteGoal(context, ref, g),
+                    child: Card(
+                      margin: EdgeInsets.zero,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    g.name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${(ratio * 100).round()}%',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: ArusColors.income,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            LinearProgressIndicator(
+                              value: ratio,
+                              minHeight: 10,
+                              borderRadius: BorderRadius.circular(5),
+                              color: ArusColors.income,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${MoneyFormatter.format(g.currentAmount)} / ${MoneyFormatter.format(g.targetAmount)}',
+                            ),
+                            if (monthlyTarget > 0) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                remainingThisPeriod == 0
+                                    ? 'Bulan ini tercatat: ${MoneyFormatter.format(savedThisPeriod)} (Komitmen terpenuhi)'
+                                    : 'Komitmen ${MoneyFormatter.format(monthlyTarget)}/bln • Bulan ini: ${MoneyFormatter.format(savedThisPeriod)} (Dikunci: ${MoneyFormatter.format(remainingThisPeriod)})',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: remainingThisPeriod == 0
+                                          ? ArusColors.income
+                                          : null,
+                                    ),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                FilledButton.tonal(
+                                  onPressed: () => _showContributeDialog(
+                                    context,
+                                    ref,
+                                    g,
+                                    suggestedAmount: remainingThisPeriod > 0
+                                        ? remainingThisPeriod
+                                        : null,
+                                    freeFunds: sts?.freeFunds,
+                                  ),
+                                  child: Text(
+                                    remainingThisPeriod > 0
+                                        ? 'Konfirmasi Setor (${MoneyFormatter.formatCompact(remainingThisPeriod)})'
+                                        : 'Setor Tabungan',
+                                  ),
+                                ),
+                                if (g.currentAmount > 0)
+                                  TextButton(
+                                    onPressed: () async {
+                                      await ref
+                                          .read(goalServiceProvider)
+                                          .withdraw(
+                                            goalId: g.id,
+                                            amount: g.currentAmount,
+                                          );
+                                      ref.invalidate(safeToSpendProvider);
+                                    },
+                                    child: const Text('Tarik Dana'),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               );
             },
           );

@@ -18,6 +18,7 @@ class GoalService {
   Future<String> createGoal({
     required String name,
     required int targetAmount,
+    int monthlyCommitment = 0,
     DateTime? targetDate,
     String? sourceWalletId,
     String icon = 'savings',
@@ -35,6 +36,7 @@ class GoalService {
             id: id,
             name: name.trim(),
             targetAmount: targetAmount,
+            monthlyCommitment: Value(math.max(0, monthlyCommitment)),
             targetDate: Value(targetDate),
             sourceWalletId: Value(sourceWalletId),
             icon: Value(icon),
@@ -49,6 +51,7 @@ class GoalService {
     required String goalId,
     required String name,
     required int targetAmount,
+    int? monthlyCommitment,
     DateTime? targetDate,
     bool clearTargetDate = false,
   }) async {
@@ -67,12 +70,34 @@ class GoalService {
       GoalsCompanion(
         name: Value(name.trim()),
         targetAmount: Value(targetAmount),
+        monthlyCommitment: monthlyCommitment != null
+            ? Value(math.max(0, monthlyCommitment))
+            : const Value.absent(),
         targetDate: clearTargetDate ? const Value(null) : Value(targetDate),
         status: Value(
           existing.currentAmount >= targetAmount ? 'completed' : 'active',
         ),
       ),
     );
+  }
+
+  /// Returns net savings recorded per `goalId` inside `[start, endExclusive)`.
+  Future<Map<String, int>> getPeriodSavingsByGoal({
+    required DateTime start,
+    required DateTime endExclusive,
+  }) async {
+    final rows = await (db.select(db.goalContributions)
+          ..where((c) =>
+              c.createdAt.isBiggerOrEqualValue(start) &
+              c.createdAt.isSmallerThanValue(endExclusive)))
+        .get();
+    final map = <String, int>{};
+    for (final r in rows) {
+      map[r.goalId] = (map[r.goalId] ?? 0) + r.amount;
+    }
+    return {
+      for (final e in map.entries) e.key: math.max(0, e.value),
+    };
   }
 
   Future<void> deleteGoal(String goalId) async {

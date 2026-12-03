@@ -63,6 +63,21 @@ class $AppSettingsTable extends AppSettings
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _autoCreditSalaryMeta = const VerificationMeta(
+    'autoCreditSalary',
+  );
+  @override
+  late final GeneratedColumn<bool> autoCreditSalary = GeneratedColumn<bool>(
+    'auto_credit_salary',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("auto_credit_salary" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   static const VerificationMeta _defaultWalletIdMeta = const VerificationMeta(
     'defaultWalletId',
   );
@@ -378,6 +393,7 @@ class $AppSettingsTable extends AppSettings
     baseCurrency,
     paydayDay,
     monthlySalary,
+    autoCreditSalary,
     defaultWalletId,
     onboardingCompleted,
     privacyMode,
@@ -447,6 +463,15 @@ class $AppSettingsTable extends AppSettings
         monthlySalary.isAcceptableOrUnknown(
           data['monthly_salary']!,
           _monthlySalaryMeta,
+        ),
+      );
+    }
+    if (data.containsKey('auto_credit_salary')) {
+      context.handle(
+        _autoCreditSalaryMeta,
+        autoCreditSalary.isAcceptableOrUnknown(
+          data['auto_credit_salary']!,
+          _autoCreditSalaryMeta,
         ),
       );
     }
@@ -684,6 +709,11 @@ class $AppSettingsTable extends AppSettings
         DriftSqlType.int,
         data['${effectivePrefix}monthly_salary'],
       ),
+      autoCreditSalary:
+          attachedDatabase.typeMapping.read(
+            DriftSqlType.bool,
+            data['${effectivePrefix}auto_credit_salary'],
+          )!,
       defaultWalletId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}default_wallet_id'],
@@ -815,6 +845,7 @@ class AppSettingRecord extends DataClass
   final String baseCurrency;
   final int? paydayDay;
   final int? monthlySalary;
+  final bool autoCreditSalary;
   final String? defaultWalletId;
   final bool onboardingCompleted;
   final bool privacyMode;
@@ -845,6 +876,7 @@ class AppSettingRecord extends DataClass
     required this.baseCurrency,
     this.paydayDay,
     this.monthlySalary,
+    required this.autoCreditSalary,
     this.defaultWalletId,
     required this.onboardingCompleted,
     required this.privacyMode,
@@ -884,6 +916,7 @@ class AppSettingRecord extends DataClass
     if (!nullToAbsent || monthlySalary != null) {
       map['monthly_salary'] = Variable<int>(monthlySalary);
     }
+    map['auto_credit_salary'] = Variable<bool>(autoCreditSalary);
     if (!nullToAbsent || defaultWalletId != null) {
       map['default_wallet_id'] = Variable<String>(defaultWalletId);
     }
@@ -941,6 +974,7 @@ class AppSettingRecord extends DataClass
           monthlySalary == null && nullToAbsent
               ? const Value.absent()
               : Value(monthlySalary),
+      autoCreditSalary: Value(autoCreditSalary),
       defaultWalletId:
           defaultWalletId == null && nullToAbsent
               ? const Value.absent()
@@ -994,6 +1028,7 @@ class AppSettingRecord extends DataClass
       baseCurrency: serializer.fromJson<String>(json['baseCurrency']),
       paydayDay: serializer.fromJson<int?>(json['paydayDay']),
       monthlySalary: serializer.fromJson<int?>(json['monthlySalary']),
+      autoCreditSalary: serializer.fromJson<bool>(json['autoCreditSalary']),
       defaultWalletId: serializer.fromJson<String?>(json['defaultWalletId']),
       onboardingCompleted: serializer.fromJson<bool>(
         json['onboardingCompleted'],
@@ -1047,6 +1082,7 @@ class AppSettingRecord extends DataClass
       'baseCurrency': serializer.toJson<String>(baseCurrency),
       'paydayDay': serializer.toJson<int?>(paydayDay),
       'monthlySalary': serializer.toJson<int?>(monthlySalary),
+      'autoCreditSalary': serializer.toJson<bool>(autoCreditSalary),
       'defaultWalletId': serializer.toJson<String?>(defaultWalletId),
       'onboardingCompleted': serializer.toJson<bool>(onboardingCompleted),
       'privacyMode': serializer.toJson<bool>(privacyMode),
@@ -1086,6 +1122,7 @@ class AppSettingRecord extends DataClass
     String? baseCurrency,
     Value<int?> paydayDay = const Value.absent(),
     Value<int?> monthlySalary = const Value.absent(),
+    bool? autoCreditSalary,
     Value<String?> defaultWalletId = const Value.absent(),
     bool? onboardingCompleted,
     bool? privacyMode,
@@ -1117,6 +1154,7 @@ class AppSettingRecord extends DataClass
     paydayDay: paydayDay.present ? paydayDay.value : this.paydayDay,
     monthlySalary:
         monthlySalary.present ? monthlySalary.value : this.monthlySalary,
+    autoCreditSalary: autoCreditSalary ?? this.autoCreditSalary,
     defaultWalletId:
         defaultWalletId.present ? defaultWalletId.value : this.defaultWalletId,
     onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
@@ -1166,6 +1204,10 @@ class AppSettingRecord extends DataClass
           data.monthlySalary.present
               ? data.monthlySalary.value
               : this.monthlySalary,
+      autoCreditSalary:
+          data.autoCreditSalary.present
+              ? data.autoCreditSalary.value
+              : this.autoCreditSalary,
       defaultWalletId:
           data.defaultWalletId.present
               ? data.defaultWalletId.value
@@ -1257,6 +1299,7 @@ class AppSettingRecord extends DataClass
           ..write('baseCurrency: $baseCurrency, ')
           ..write('paydayDay: $paydayDay, ')
           ..write('monthlySalary: $monthlySalary, ')
+          ..write('autoCreditSalary: $autoCreditSalary, ')
           ..write('defaultWalletId: $defaultWalletId, ')
           ..write('onboardingCompleted: $onboardingCompleted, ')
           ..write('privacyMode: $privacyMode, ')
@@ -1292,6 +1335,7 @@ class AppSettingRecord extends DataClass
     baseCurrency,
     paydayDay,
     monthlySalary,
+    autoCreditSalary,
     defaultWalletId,
     onboardingCompleted,
     privacyMode,
@@ -1326,6 +1370,7 @@ class AppSettingRecord extends DataClass
           other.baseCurrency == this.baseCurrency &&
           other.paydayDay == this.paydayDay &&
           other.monthlySalary == this.monthlySalary &&
+          other.autoCreditSalary == this.autoCreditSalary &&
           other.defaultWalletId == this.defaultWalletId &&
           other.onboardingCompleted == this.onboardingCompleted &&
           other.privacyMode == this.privacyMode &&
@@ -1358,6 +1403,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
   final Value<String> baseCurrency;
   final Value<int?> paydayDay;
   final Value<int?> monthlySalary;
+  final Value<bool> autoCreditSalary;
   final Value<String?> defaultWalletId;
   final Value<bool> onboardingCompleted;
   final Value<bool> privacyMode;
@@ -1389,6 +1435,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
     this.baseCurrency = const Value.absent(),
     this.paydayDay = const Value.absent(),
     this.monthlySalary = const Value.absent(),
+    this.autoCreditSalary = const Value.absent(),
     this.defaultWalletId = const Value.absent(),
     this.onboardingCompleted = const Value.absent(),
     this.privacyMode = const Value.absent(),
@@ -1421,6 +1468,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
     this.baseCurrency = const Value.absent(),
     this.paydayDay = const Value.absent(),
     this.monthlySalary = const Value.absent(),
+    this.autoCreditSalary = const Value.absent(),
     this.defaultWalletId = const Value.absent(),
     this.onboardingCompleted = const Value.absent(),
     this.privacyMode = const Value.absent(),
@@ -1454,6 +1502,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
     Expression<String>? baseCurrency,
     Expression<int>? paydayDay,
     Expression<int>? monthlySalary,
+    Expression<bool>? autoCreditSalary,
     Expression<String>? defaultWalletId,
     Expression<bool>? onboardingCompleted,
     Expression<bool>? privacyMode,
@@ -1486,6 +1535,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
       if (baseCurrency != null) 'base_currency': baseCurrency,
       if (paydayDay != null) 'payday_day': paydayDay,
       if (monthlySalary != null) 'monthly_salary': monthlySalary,
+      if (autoCreditSalary != null) 'auto_credit_salary': autoCreditSalary,
       if (defaultWalletId != null) 'default_wallet_id': defaultWalletId,
       if (onboardingCompleted != null)
         'onboarding_completed': onboardingCompleted,
@@ -1530,6 +1580,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
     Value<String>? baseCurrency,
     Value<int?>? paydayDay,
     Value<int?>? monthlySalary,
+    Value<bool>? autoCreditSalary,
     Value<String?>? defaultWalletId,
     Value<bool>? onboardingCompleted,
     Value<bool>? privacyMode,
@@ -1562,6 +1613,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
       baseCurrency: baseCurrency ?? this.baseCurrency,
       paydayDay: paydayDay ?? this.paydayDay,
       monthlySalary: monthlySalary ?? this.monthlySalary,
+      autoCreditSalary: autoCreditSalary ?? this.autoCreditSalary,
       defaultWalletId: defaultWalletId ?? this.defaultWalletId,
       onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
       privacyMode: privacyMode ?? this.privacyMode,
@@ -1613,6 +1665,9 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
     }
     if (monthlySalary.present) {
       map['monthly_salary'] = Variable<int>(monthlySalary.value);
+    }
+    if (autoCreditSalary.present) {
+      map['auto_credit_salary'] = Variable<bool>(autoCreditSalary.value);
     }
     if (defaultWalletId.present) {
       map['default_wallet_id'] = Variable<String>(defaultWalletId.value);
@@ -1712,6 +1767,7 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRecord> {
           ..write('baseCurrency: $baseCurrency, ')
           ..write('paydayDay: $paydayDay, ')
           ..write('monthlySalary: $monthlySalary, ')
+          ..write('autoCreditSalary: $autoCreditSalary, ')
           ..write('defaultWalletId: $defaultWalletId, ')
           ..write('onboardingCompleted: $onboardingCompleted, ')
           ..write('privacyMode: $privacyMode, ')
@@ -9494,6 +9550,18 @@ class $GoalsTable extends Goals with TableInfo<$GoalsTable, GoalRecord> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _monthlyCommitmentMeta = const VerificationMeta(
+    'monthlyCommitment',
+  );
+  @override
+  late final GeneratedColumn<int> monthlyCommitment = GeneratedColumn<int>(
+    'monthly_commitment',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _targetDateMeta = const VerificationMeta(
     'targetDate',
   );
@@ -9568,6 +9636,7 @@ class $GoalsTable extends Goals with TableInfo<$GoalsTable, GoalRecord> {
     name,
     targetAmount,
     currentAmount,
+    monthlyCommitment,
     targetDate,
     sourceWalletId,
     icon,
@@ -9617,6 +9686,15 @@ class $GoalsTable extends Goals with TableInfo<$GoalsTable, GoalRecord> {
         currentAmount.isAcceptableOrUnknown(
           data['current_amount']!,
           _currentAmountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('monthly_commitment')) {
+      context.handle(
+        _monthlyCommitmentMeta,
+        monthlyCommitment.isAcceptableOrUnknown(
+          data['monthly_commitment']!,
+          _monthlyCommitmentMeta,
         ),
       );
     }
@@ -9690,6 +9768,11 @@ class $GoalsTable extends Goals with TableInfo<$GoalsTable, GoalRecord> {
             DriftSqlType.int,
             data['${effectivePrefix}current_amount'],
           )!,
+      monthlyCommitment:
+          attachedDatabase.typeMapping.read(
+            DriftSqlType.int,
+            data['${effectivePrefix}monthly_commitment'],
+          )!,
       targetDate: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}target_date'],
@@ -9732,6 +9815,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
   final String name;
   final int targetAmount;
   final int currentAmount;
+  final int monthlyCommitment;
   final DateTime? targetDate;
   final String? sourceWalletId;
   final String icon;
@@ -9743,6 +9827,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
     required this.name,
     required this.targetAmount,
     required this.currentAmount,
+    required this.monthlyCommitment,
     this.targetDate,
     this.sourceWalletId,
     required this.icon,
@@ -9757,6 +9842,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
     map['name'] = Variable<String>(name);
     map['target_amount'] = Variable<int>(targetAmount);
     map['current_amount'] = Variable<int>(currentAmount);
+    map['monthly_commitment'] = Variable<int>(monthlyCommitment);
     if (!nullToAbsent || targetDate != null) {
       map['target_date'] = Variable<DateTime>(targetDate);
     }
@@ -9776,6 +9862,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
       name: Value(name),
       targetAmount: Value(targetAmount),
       currentAmount: Value(currentAmount),
+      monthlyCommitment: Value(monthlyCommitment),
       targetDate:
           targetDate == null && nullToAbsent
               ? const Value.absent()
@@ -9801,6 +9888,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
       name: serializer.fromJson<String>(json['name']),
       targetAmount: serializer.fromJson<int>(json['targetAmount']),
       currentAmount: serializer.fromJson<int>(json['currentAmount']),
+      monthlyCommitment: serializer.fromJson<int>(json['monthlyCommitment']),
       targetDate: serializer.fromJson<DateTime?>(json['targetDate']),
       sourceWalletId: serializer.fromJson<String?>(json['sourceWalletId']),
       icon: serializer.fromJson<String>(json['icon']),
@@ -9817,6 +9905,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
       'name': serializer.toJson<String>(name),
       'targetAmount': serializer.toJson<int>(targetAmount),
       'currentAmount': serializer.toJson<int>(currentAmount),
+      'monthlyCommitment': serializer.toJson<int>(monthlyCommitment),
       'targetDate': serializer.toJson<DateTime?>(targetDate),
       'sourceWalletId': serializer.toJson<String?>(sourceWalletId),
       'icon': serializer.toJson<String>(icon),
@@ -9831,6 +9920,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
     String? name,
     int? targetAmount,
     int? currentAmount,
+    int? monthlyCommitment,
     Value<DateTime?> targetDate = const Value.absent(),
     Value<String?> sourceWalletId = const Value.absent(),
     String? icon,
@@ -9842,6 +9932,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
     name: name ?? this.name,
     targetAmount: targetAmount ?? this.targetAmount,
     currentAmount: currentAmount ?? this.currentAmount,
+    monthlyCommitment: monthlyCommitment ?? this.monthlyCommitment,
     targetDate: targetDate.present ? targetDate.value : this.targetDate,
     sourceWalletId:
         sourceWalletId.present ? sourceWalletId.value : this.sourceWalletId,
@@ -9862,6 +9953,10 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
           data.currentAmount.present
               ? data.currentAmount.value
               : this.currentAmount,
+      monthlyCommitment:
+          data.monthlyCommitment.present
+              ? data.monthlyCommitment.value
+              : this.monthlyCommitment,
       targetDate:
           data.targetDate.present ? data.targetDate.value : this.targetDate,
       sourceWalletId:
@@ -9882,6 +9977,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
           ..write('name: $name, ')
           ..write('targetAmount: $targetAmount, ')
           ..write('currentAmount: $currentAmount, ')
+          ..write('monthlyCommitment: $monthlyCommitment, ')
           ..write('targetDate: $targetDate, ')
           ..write('sourceWalletId: $sourceWalletId, ')
           ..write('icon: $icon, ')
@@ -9898,6 +9994,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
     name,
     targetAmount,
     currentAmount,
+    monthlyCommitment,
     targetDate,
     sourceWalletId,
     icon,
@@ -9913,6 +10010,7 @@ class GoalRecord extends DataClass implements Insertable<GoalRecord> {
           other.name == this.name &&
           other.targetAmount == this.targetAmount &&
           other.currentAmount == this.currentAmount &&
+          other.monthlyCommitment == this.monthlyCommitment &&
           other.targetDate == this.targetDate &&
           other.sourceWalletId == this.sourceWalletId &&
           other.icon == this.icon &&
@@ -9926,6 +10024,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
   final Value<String> name;
   final Value<int> targetAmount;
   final Value<int> currentAmount;
+  final Value<int> monthlyCommitment;
   final Value<DateTime?> targetDate;
   final Value<String?> sourceWalletId;
   final Value<String> icon;
@@ -9938,6 +10037,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
     this.name = const Value.absent(),
     this.targetAmount = const Value.absent(),
     this.currentAmount = const Value.absent(),
+    this.monthlyCommitment = const Value.absent(),
     this.targetDate = const Value.absent(),
     this.sourceWalletId = const Value.absent(),
     this.icon = const Value.absent(),
@@ -9951,6 +10051,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
     required String name,
     required int targetAmount,
     this.currentAmount = const Value.absent(),
+    this.monthlyCommitment = const Value.absent(),
     this.targetDate = const Value.absent(),
     this.sourceWalletId = const Value.absent(),
     this.icon = const Value.absent(),
@@ -9967,6 +10068,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
     Expression<String>? name,
     Expression<int>? targetAmount,
     Expression<int>? currentAmount,
+    Expression<int>? monthlyCommitment,
     Expression<DateTime>? targetDate,
     Expression<String>? sourceWalletId,
     Expression<String>? icon,
@@ -9980,6 +10082,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
       if (name != null) 'name': name,
       if (targetAmount != null) 'target_amount': targetAmount,
       if (currentAmount != null) 'current_amount': currentAmount,
+      if (monthlyCommitment != null) 'monthly_commitment': monthlyCommitment,
       if (targetDate != null) 'target_date': targetDate,
       if (sourceWalletId != null) 'source_wallet_id': sourceWalletId,
       if (icon != null) 'icon': icon,
@@ -9995,6 +10098,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
     Value<String>? name,
     Value<int>? targetAmount,
     Value<int>? currentAmount,
+    Value<int>? monthlyCommitment,
     Value<DateTime?>? targetDate,
     Value<String?>? sourceWalletId,
     Value<String>? icon,
@@ -10008,6 +10112,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
       name: name ?? this.name,
       targetAmount: targetAmount ?? this.targetAmount,
       currentAmount: currentAmount ?? this.currentAmount,
+      monthlyCommitment: monthlyCommitment ?? this.monthlyCommitment,
       targetDate: targetDate ?? this.targetDate,
       sourceWalletId: sourceWalletId ?? this.sourceWalletId,
       icon: icon ?? this.icon,
@@ -10032,6 +10137,9 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
     }
     if (currentAmount.present) {
       map['current_amount'] = Variable<int>(currentAmount.value);
+    }
+    if (monthlyCommitment.present) {
+      map['monthly_commitment'] = Variable<int>(monthlyCommitment.value);
     }
     if (targetDate.present) {
       map['target_date'] = Variable<DateTime>(targetDate.value);
@@ -10064,6 +10172,7 @@ class GoalsCompanion extends UpdateCompanion<GoalRecord> {
           ..write('name: $name, ')
           ..write('targetAmount: $targetAmount, ')
           ..write('currentAmount: $currentAmount, ')
+          ..write('monthlyCommitment: $monthlyCommitment, ')
           ..write('targetDate: $targetDate, ')
           ..write('sourceWalletId: $sourceWalletId, ')
           ..write('icon: $icon, ')
@@ -17874,6 +17983,7 @@ typedef $$AppSettingsTableCreateCompanionBuilder =
       Value<String> baseCurrency,
       Value<int?> paydayDay,
       Value<int?> monthlySalary,
+      Value<bool> autoCreditSalary,
       Value<String?> defaultWalletId,
       Value<bool> onboardingCompleted,
       Value<bool> privacyMode,
@@ -17907,6 +18017,7 @@ typedef $$AppSettingsTableUpdateCompanionBuilder =
       Value<String> baseCurrency,
       Value<int?> paydayDay,
       Value<int?> monthlySalary,
+      Value<bool> autoCreditSalary,
       Value<String?> defaultWalletId,
       Value<bool> onboardingCompleted,
       Value<bool> privacyMode,
@@ -17965,6 +18076,11 @@ class $$AppSettingsTableFilterComposer
 
   ColumnFilters<int> get monthlySalary => $composableBuilder(
     column: $table.monthlySalary,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get autoCreditSalary => $composableBuilder(
+    column: $table.autoCreditSalary,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -18123,6 +18239,11 @@ class $$AppSettingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get autoCreditSalary => $composableBuilder(
+    column: $table.autoCreditSalary,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get defaultWalletId => $composableBuilder(
     column: $table.defaultWalletId,
     builder: (column) => ColumnOrderings(column),
@@ -18269,6 +18390,11 @@ class $$AppSettingsTableAnnotationComposer
 
   GeneratedColumn<int> get monthlySalary => $composableBuilder(
     column: $table.monthlySalary,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get autoCreditSalary => $composableBuilder(
+    column: $table.autoCreditSalary,
     builder: (column) => column,
   );
 
@@ -18422,6 +18548,7 @@ class $$AppSettingsTableTableManager
                 Value<String> baseCurrency = const Value.absent(),
                 Value<int?> paydayDay = const Value.absent(),
                 Value<int?> monthlySalary = const Value.absent(),
+                Value<bool> autoCreditSalary = const Value.absent(),
                 Value<String?> defaultWalletId = const Value.absent(),
                 Value<bool> onboardingCompleted = const Value.absent(),
                 Value<bool> privacyMode = const Value.absent(),
@@ -18453,6 +18580,7 @@ class $$AppSettingsTableTableManager
                 baseCurrency: baseCurrency,
                 paydayDay: paydayDay,
                 monthlySalary: monthlySalary,
+                autoCreditSalary: autoCreditSalary,
                 defaultWalletId: defaultWalletId,
                 onboardingCompleted: onboardingCompleted,
                 privacyMode: privacyMode,
@@ -18486,6 +18614,7 @@ class $$AppSettingsTableTableManager
                 Value<String> baseCurrency = const Value.absent(),
                 Value<int?> paydayDay = const Value.absent(),
                 Value<int?> monthlySalary = const Value.absent(),
+                Value<bool> autoCreditSalary = const Value.absent(),
                 Value<String?> defaultWalletId = const Value.absent(),
                 Value<bool> onboardingCompleted = const Value.absent(),
                 Value<bool> privacyMode = const Value.absent(),
@@ -18517,6 +18646,7 @@ class $$AppSettingsTableTableManager
                 baseCurrency: baseCurrency,
                 paydayDay: paydayDay,
                 monthlySalary: monthlySalary,
+                autoCreditSalary: autoCreditSalary,
                 defaultWalletId: defaultWalletId,
                 onboardingCompleted: onboardingCompleted,
                 privacyMode: privacyMode,
@@ -27601,6 +27731,7 @@ typedef $$GoalsTableCreateCompanionBuilder =
       required String name,
       required int targetAmount,
       Value<int> currentAmount,
+      Value<int> monthlyCommitment,
       Value<DateTime?> targetDate,
       Value<String?> sourceWalletId,
       Value<String> icon,
@@ -27615,6 +27746,7 @@ typedef $$GoalsTableUpdateCompanionBuilder =
       Value<String> name,
       Value<int> targetAmount,
       Value<int> currentAmount,
+      Value<int> monthlyCommitment,
       Value<DateTime?> targetDate,
       Value<String?> sourceWalletId,
       Value<String> icon,
@@ -27720,6 +27852,11 @@ class $$GoalsTableFilterComposer extends Composer<_$AppDatabase, $GoalsTable> {
 
   ColumnFilters<int> get currentAmount => $composableBuilder(
     column: $table.currentAmount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get monthlyCommitment => $composableBuilder(
+    column: $table.monthlyCommitment,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -27851,6 +27988,11 @@ class $$GoalsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get monthlyCommitment => $composableBuilder(
+    column: $table.monthlyCommitment,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get targetDate => $composableBuilder(
     column: $table.targetDate,
     builder: (column) => ColumnOrderings(column),
@@ -27922,6 +28064,11 @@ class $$GoalsTableAnnotationComposer
 
   GeneratedColumn<int> get currentAmount => $composableBuilder(
     column: $table.currentAmount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get monthlyCommitment => $composableBuilder(
+    column: $table.monthlyCommitment,
     builder: (column) => column,
   );
 
@@ -28053,6 +28200,7 @@ class $$GoalsTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<int> targetAmount = const Value.absent(),
                 Value<int> currentAmount = const Value.absent(),
+                Value<int> monthlyCommitment = const Value.absent(),
                 Value<DateTime?> targetDate = const Value.absent(),
                 Value<String?> sourceWalletId = const Value.absent(),
                 Value<String> icon = const Value.absent(),
@@ -28065,6 +28213,7 @@ class $$GoalsTableTableManager
                 name: name,
                 targetAmount: targetAmount,
                 currentAmount: currentAmount,
+                monthlyCommitment: monthlyCommitment,
                 targetDate: targetDate,
                 sourceWalletId: sourceWalletId,
                 icon: icon,
@@ -28079,6 +28228,7 @@ class $$GoalsTableTableManager
                 required String name,
                 required int targetAmount,
                 Value<int> currentAmount = const Value.absent(),
+                Value<int> monthlyCommitment = const Value.absent(),
                 Value<DateTime?> targetDate = const Value.absent(),
                 Value<String?> sourceWalletId = const Value.absent(),
                 Value<String> icon = const Value.absent(),
@@ -28091,6 +28241,7 @@ class $$GoalsTableTableManager
                 name: name,
                 targetAmount: targetAmount,
                 currentAmount: currentAmount,
+                monthlyCommitment: monthlyCommitment,
                 targetDate: targetDate,
                 sourceWalletId: sourceWalletId,
                 icon: icon,

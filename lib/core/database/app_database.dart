@@ -75,7 +75,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   static Future<dynamic> getDatabaseFile() => getDatabaseFileImpl();
 
@@ -93,6 +93,10 @@ class AppDatabase extends _$AppDatabase {
         onUpgrade: (Migrator m, int from, int to) async {
           if (from < 2) {
             await m.addColumn(appSettings, appSettings.monthlySalary);
+          }
+          if (from < 3) {
+            await m.addColumn(appSettings, appSettings.autoCreditSalary);
+            await m.addColumn(goals, goals.monthlyCommitment);
           }
         },
         beforeOpen: (details) async {

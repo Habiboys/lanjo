@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
@@ -157,6 +158,45 @@ class ReceiptScanResult {
   final bool isDuplicateSuspected;
   final String? reconciliationWarning;
   final String imageHash;
+}
+
+class AiBudgetSuggestionItem {
+  AiBudgetSuggestionItem({
+    required this.categoryId,
+    required this.name,
+    required this.amount,
+    required this.reason,
+    this.selected = true,
+  });
+
+  final String categoryId;
+  String name;
+  int amount;
+  final String reason;
+  bool selected;
+}
+
+class AiAutoBudgetPlanResult {
+  const AiAutoBudgetPlanResult({
+    required this.totalFundsBasis,
+    required this.billsReserved,
+    required this.savingsReserved,
+    required this.flexiblePool,
+    required this.items,
+    required this.strategyNote,
+    required this.usedAi,
+  });
+
+  final int totalFundsBasis;
+  final int billsReserved;
+  final int savingsReserved;
+  final int flexiblePool;
+  final List<AiBudgetSuggestionItem> items;
+  final String strategyNote;
+  final bool usedAi;
+
+  int get totalPlanned =>
+      items.where((e) => e.selected).fold<int>(0, (s, e) => s + e.amount);
 }
 
 /// Orchestrates AI Quick Expense (FR-17), AI Receipt Scanner (FR-18),
@@ -757,5 +797,270 @@ Aturan menjawab:
     }
 
     return reply;
+  }
+
+  /// Generates a conflict-free monthly budget allocation across flexible expense
+  /// categories after deducting scheduled bills and monthly savings commitments.
+  /// Uses AI BYOK when configured & [preferAi] is true, or deterministic smart
+  /// allocation offline so the user always gets an actionable plan.
+  Future<AiAutoBudgetPlanResult> generateAutoBudgetPlan({
+    required int totalFunds,
+    String? userPreference,
+    bool preferAi = true,
+  }) async {
+    if (totalFunds <= 0) {
+      throw const ValidationException('Basis dana harus lebih dari Rp0.');
+    }
+
+    final sts = await _safeToSpend.calculate();
+    final billsReserved = sts.unpaidBillsCommitment;
+    final savingsReserved = sts.pendingGoalSavings;
+    final flexiblePool =
+        math.max(0, totalFunds - billsReserved - savingsReserved);
+
+    if (flexiblePool <= 0) {
+      return AiAutoBudgetPlanResult(
+        totalFundsBasis: totalFunds,
+        billsReserved: billsReserved,
+        savingsReserved: savingsReserved,
+        flexiblePool: 0,
+        items: const [],
+        strategyNote:
+            'Total Tagihan (${MoneyFormatter.format(billsReserved)}) dan Komitmen Tabungan (${MoneyFormatter.format(savingsReserved)}) sudah menggunakan seluruh dana basis (${MoneyFormatter.format(totalFunds)}). Tambah pemasukan atau sesuaikan komitmen terlebih dahulu.',
+        usedAi: false,
+      );
+    }
+
+    final allCats = await (db.select(db.categories)
+          ..where((c) => c.isArchived.equals(false) & c.kind.equals('expense'))
+          ..orderBy([(c) => OrderingTerm.asc(c.sortOrder)]))
+        .get();
+
+    final eligibleCats = allCats
+        .where(
+          (c) =>
+              c.id != DefaultCategoryIds.adminFee &&
+              (billsReserved <= 0 || c.id != DefaultCategoryIds.bills),
+        )
+        .toList();
+    final catMap = {for (final c in eligibleCats) c.id: c};
+
+    final now = DateTime.now();
+    final ninetyDaysAgo = DateTime(now.year, now.month, now.day)
+        .subtract(const Duration(days: 90));
+    final histReport = await _reports.generateSummary(
+      start: ninetyDaysAgo,
+      end: now,
+    );
+    final monthlyAvgByCat = <String, int>{
+      for (final slice in histReport.expenseByCategory)
+        slice.category.id: (slice.amount / 3).round(),
+    };
+
+    final settings = await (db.select(db.appSettings)
+          ..where((s) => s.id.equals('default')))
+        .getSingle();
+
+    ({AiProvider provider, String apiKey, String modelName})? aiCfg;
+    if (preferAi && settings.aiEnabled) {
+      final provider = await _secureStorage.getAiProvider();
+      final key = await _secureStorage.getApiKeyFor(provider);
+      final model = settings.aiModel?.trim();
+      if (key != null && key.trim().isNotEmpty && model != null && model.isNotEmpty) {
+        aiCfg = (provider: provider, apiKey: key.trim(), modelName: model);
+      }
+    }
+
+    if (aiCfg != null && eligibleCats.isNotEmpty) {
+      final catContext = [
+        for (final c in eligibleCats)
+          {
+            'id': c.id,
+            'name': c.name,
+            'avg_monthly_hist': monthlyAvgByCat[c.id] ?? 0,
+          },
+      ];
+      final prefText = (userPreference ?? '').trim();
+      final prompt = '''
+Buat rekomendasi anggaran bulanan pribadi (Indonesia, Rupiah) yang realistis dan tidak bentrok dengan Tagihan & Tabungan.
+Data lokal pengguna:
+- Total Dana Basis Bulanan: Rp$totalFunds
+- Sudah Dikunci untuk Tagihan Rutin: Rp$billsReserved
+- Sudah Dikunci untuk Target Tabungan: Rp$savingsReserved
+- Dana Fleksibel yang Tersedia untuk Dibagi ke Anggaran Kategori: Rp$flexiblePool
+- Daftar Kategori Pengeluaran Tersedia + rata-rata historis 3 bulan/bln: ${jsonEncode(catContext)}
+${prefText.isNotEmpty ? '- Preferensi khusus pengguna: "$prefText"' : ''}
+
+Keluarkan JSON EXACT dengan skema:
+{
+  "strategy_note": "Penjelasan singkat 1-2 kalimat strategi alokasi dalam Bahasa Indonesia",
+  "allocations": [
+    {
+      "category_id": "harus persis id dari daftar kategori di atas",
+      "name": "nama anggaran singkat",
+      "amount": integer_rupiah_positif,
+      "reason": "alasan singkat"
+    }
+  ]
+}
+
+Aturan ketat:
+1. Total seluruh `amount` di `allocations` TIDAK BOLEH melebihi $flexiblePool (sisakan sekitar 5-15% sebagai cadangan dana bebas).
+2. Pilih 4-7 kategori fleksibel terpenting (mis. Makanan & Minuman, Transportasi, Belanja/Kebutuhan, Hiburan, Komunikasi, Kesehatan). JANGAN duplikasi category_id.
+3. JANGAN masukkan biaya tagihan/utang jika sudah tercakup tagihan rutin.
+''';
+
+      final json = await _gemini.generateJsonObject(
+        apiKey: aiCfg.apiKey,
+        provider: aiCfg.provider,
+        modelName: aiCfg.modelName,
+        prompt: prompt,
+        systemInstruction:
+            'Kamu adalah perencana anggaran keuangan pribadi Indonesia yang akurat. Keluarkan hanya JSON valid tanpa melebihi dana fleksibel pengguna.',
+      );
+
+      final rawAllocs = json['allocations'];
+      if (rawAllocs is! List) {
+        throw const GeminiApiException(
+          'Format alokasi anggaran AI tidak valid.',
+          code: GeminiErrorCode.invalidResponse,
+        );
+      }
+
+      final parsed = <AiBudgetSuggestionItem>[];
+      final seenCats = <String>{};
+      for (final raw in rawAllocs) {
+        if (raw is! Map) continue;
+        final catId = (raw['category_id'] ?? '').toString().trim();
+        final cat = catMap[catId];
+        if (cat == null || seenCats.contains(catId)) continue;
+        final amtRaw = raw['amount'];
+        final amt = amtRaw is num
+            ? amtRaw.round()
+            : (int.tryParse(amtRaw?.toString() ?? '0') ?? 0);
+        if (amt <= 0) continue;
+        seenCats.add(catId);
+        final name = (raw['name'] ?? cat.name).toString().trim();
+        final reason = (raw['reason'] ?? 'Rekomendasi AI').toString().trim();
+        parsed.add(
+          AiBudgetSuggestionItem(
+            categoryId: catId,
+            name: name.isEmpty ? cat.name : name,
+            amount: amt,
+            reason: reason.isEmpty ? 'Rekomendasi AI' : reason,
+          ),
+        );
+      }
+
+      if (parsed.isNotEmpty) {
+        final rawSum = parsed.fold<int>(0, (s, e) => s + e.amount);
+        if (rawSum > flexiblePool && rawSum > 0) {
+          final scale = flexiblePool / rawSum;
+          for (final item in parsed) {
+            item.amount = math.max(1000, (item.amount * scale).floor());
+          }
+        }
+        final note = (json['strategy_note'] ?? '').toString().trim();
+        return AiAutoBudgetPlanResult(
+          totalFundsBasis: totalFunds,
+          billsReserved: billsReserved,
+          savingsReserved: savingsReserved,
+          flexiblePool: flexiblePool,
+          items: parsed,
+          strategyNote: note.isEmpty
+              ? 'Alokasi anggaran dibuat AI dari sisa dana fleksibel di luar tagihan & tabungan.'
+              : note,
+          usedAi: true,
+        );
+      }
+    }
+
+    final offlineItems = _buildOfflineBudgetItems(
+      eligibleCategories: eligibleCats,
+      monthlyAvgByCat: monthlyAvgByCat,
+      flexiblePool: flexiblePool,
+    );
+    return AiAutoBudgetPlanResult(
+      totalFundsBasis: totalFunds,
+      billsReserved: billsReserved,
+      savingsReserved: savingsReserved,
+      flexiblePool: flexiblePool,
+      items: offlineItems,
+      strategyNote:
+          'Rekomendasi otomatis lokal membagi ~90% dana fleksibel (di luar Tagihan & Tabungan) ke kategori utama dan menyisakan ~10% buffer bebas.',
+      usedAi: false,
+    );
+  }
+
+  List<AiBudgetSuggestionItem> _buildOfflineBudgetItems({
+    required List<CategoryRecord> eligibleCategories,
+    required Map<String, int> monthlyAvgByCat,
+    required int flexiblePool,
+  }) {
+    if (eligibleCategories.isEmpty || flexiblePool <= 0) return const [];
+
+    const defaultWeights = <String, double>{
+      DefaultCategoryIds.food: 0.42,
+      DefaultCategoryIds.transport: 0.16,
+      DefaultCategoryIds.shopping: 0.12,
+      DefaultCategoryIds.telecom: 0.08,
+      DefaultCategoryIds.health: 0.07,
+      DefaultCategoryIds.entertainment: 0.10,
+      DefaultCategoryIds.expenseOther: 0.05,
+    };
+
+    final candidates = eligibleCategories
+        .where((c) => defaultWeights.containsKey(c.id))
+        .toList();
+    final targetCats =
+        candidates.isNotEmpty ? candidates : eligibleCategories.take(5).toList();
+
+    final spendableTarget = (flexiblePool * 0.90).round();
+    final rawScores = <String, double>{};
+    final totalHist = targetCats.fold<int>(
+      0,
+      (s, c) => s + (monthlyAvgByCat[c.id] ?? 0),
+    );
+
+    for (final c in targetCats) {
+      final baseW = defaultWeights[c.id] ?? (1.0 / targetCats.length);
+      if (totalHist > 0) {
+        final histShare = (monthlyAvgByCat[c.id] ?? 0) / totalHist;
+        rawScores[c.id] = (histShare * 0.6) + (baseW * 0.4);
+      } else {
+        rawScores[c.id] = baseW;
+      }
+    }
+    final scoreSum = rawScores.values.fold<double>(0, (s, v) => s + v);
+    if (scoreSum <= 0) return const [];
+
+    final result = <AiBudgetSuggestionItem>[];
+    var allocated = 0;
+    for (final c in targetCats) {
+      final share = rawScores[c.id]! / scoreSum;
+      var amt = (spendableTarget * share).round();
+      if (spendableTarget >= 100000) {
+        amt = (amt / 5000).round() * 5000;
+      }
+      if (amt <= 0) continue;
+      if (allocated + amt > flexiblePool) {
+        amt = math.max(0, flexiblePool - allocated);
+      }
+      if (amt <= 0) continue;
+      allocated += amt;
+      final pct = (share * 100).round();
+      final hadHist = (monthlyAvgByCat[c.id] ?? 0) > 0;
+      result.add(
+        AiBudgetSuggestionItem(
+          categoryId: c.id,
+          name: c.name,
+          amount: amt,
+          reason: hadHist
+              ? 'Gabungan pola 3 bulan terakhir + porsi $pct%'
+              : 'Alokasi proporsional $pct% dari dana fleksibel',
+        ),
+      );
+    }
+    return result;
   }
 }

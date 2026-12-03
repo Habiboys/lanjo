@@ -655,7 +655,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     children: [
                       LanjoSectionHeader(
                         title: 'Jadwal Pemasukan (Gajian)',
-                        actionLabel: 'Salary Day',
+                        actionLabel: 'Atur Gaji',
                         onAction: () => context.push('/plans/salary-day'),
                       ),
                       const SizedBox(height: 10),

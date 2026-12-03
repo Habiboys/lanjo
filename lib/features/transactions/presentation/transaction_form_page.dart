@@ -250,16 +250,16 @@ class _TransactionFormPageState extends ConsumerState<TransactionFormPage> {
       await ref.read(budgetServiceProvider).evaluateAlerts();
 
       if (!mounted) return;
-      // FR-12: Offer Salary Day flow when recording Salary income!
+      // Offer connected Budget / AI Auto-Budget flow when recording Salary income.
       if (widget.editTransactionId == null &&
           _type == 'income' &&
           (_categoryId == DefaultCategoryIds.salary)) {
-        final goSalaryDay = await showDialog<bool>(
+        final goBudgets = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('Gaji Masuk Tercatat!'),
             content: Text(
-              'Pemasukan gaji ${MoneyFormatter.format(amount)} berhasil disimpan. Ingin langsung membagi alokasi gaji (Salary Day)?',
+              'Pemasukan gaji ${MoneyFormatter.format(amount)} berhasil disimpan. Ingin langsung melihat overview atau membuat anggaran otomatis bulan ini?',
             ),
             actions: [
               TextButton(
@@ -268,15 +268,15 @@ class _TransactionFormPageState extends ConsumerState<TransactionFormPage> {
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Atur Salary Day'),
+                child: const Text('Buka Anggaran'),
               ),
             ],
           ),
         );
         if (!mounted) return;
-        if (goSalaryDay == true) {
+        if (goBudgets == true) {
           context.pop();
-          context.push('/plans/salary-day?amount=$amount&txId=$txId');
+          context.push('/plans/budgets');
           return;
         }
       }

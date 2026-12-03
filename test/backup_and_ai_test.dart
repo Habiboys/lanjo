@@ -190,7 +190,7 @@ void main() {
       bytes: backupBytes,
       password: 'secret_password_123',
     );
-    expect(manifest.schemaVersion, 2);
+    expect(manifest.schemaVersion, 3);
 
     // Inspect fails with wrong password
     await expectLater(
@@ -278,7 +278,7 @@ void main() {
       resolveNotifications: () =>
           container.read(localNotificationServiceProvider),
     );
-    expect(manifest.schemaVersion, 2);
+    expect(manifest.schemaVersion, 3);
 
     final reopenedLedger = container.read(ledgerEngineProvider);
     expect(await reopenedLedger.computeAccountBalance(walletId), 500000);

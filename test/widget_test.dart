@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:lanjo/app/app.dart';
 import 'package:lanjo/app/theme/app_theme.dart';
 import 'package:lanjo/core/database/app_database.dart';
@@ -14,9 +15,12 @@ import 'package:lanjo/core/widgets/catat_bottom_sheet.dart';
 import 'package:lanjo/core/widgets/swipe_action_card.dart';
 import 'package:lanjo/features/ai_assistant/presentation/ai_quick_expense_page.dart';
 import 'package:lanjo/features/bills/domain/bill_service.dart';
+import 'package:lanjo/features/budgets/presentation/budgets_page.dart';
 import 'package:lanjo/features/dashboard/presentation/dashboard_page.dart';
+import 'package:lanjo/features/goals/presentation/goals_page.dart';
 import 'package:lanjo/features/plans/presentation/plans_hub_page.dart';
 import 'package:lanjo/features/reports/presentation/reports_page.dart';
+import 'package:lanjo/features/salary_day/presentation/salary_day_page.dart';
 import 'package:lanjo/features/settings/presentation/android_native_settings_page.dart';
 import 'package:lanjo/features/settings/presentation/appearance_settings_page.dart';
 import 'package:lanjo/features/transactions/presentation/transaction_form_page.dart';
@@ -555,6 +559,104 @@ void main() {
       ),
     );
     expect(todayCellText.style?.color, isNot(ArusColors.expense));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+    await db.close();
+  });
+
+  testWidgets(
+      'Unified BudgetsPage Donut Overview + AI Auto-Budget, GoalsPage, and SalaryDayPage render cleanly on 360px',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    late AppDatabase db;
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      await db.select(db.appSettings).get();
+      final ledger = LedgerEngine(db);
+      final bills = BillService(db, ledger, LocalNotificationService(db));
+      final walletId = await ledger.createWallet(
+        name: 'BCA',
+        accountType: 'bank',
+        icon: 'bank',
+        colorValue: 0xFF0F766E,
+        openingBalance: 5000000,
+      );
+      await bills.syncSalarySchedule(
+        paydayDay: 25,
+        monthlySalary: 5000000,
+        walletId: walletId,
+        autoCreditSalary: true,
+      );
+    });
+
+    // 1. BudgetsPage + AI Auto-Budget Sheet
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: ArusTheme.light(),
+          home: const BudgetsPage(),
+        ),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+    await tester.pumpAndSettle();
+    expect(find.text('Overview Alokasi Dana'), findsOneWidget);
+    expect(find.textContaining('Periode Aktif:'), findsOneWidget);
+    expect(find.text('AI Budget'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('AI Budget'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI Auto-Budget Bulanan'), findsOneWidget);
+    await tester.tap(find.text('Buat Saran Anggaran Otomatis'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+    await tester.pumpAndSettle();
+    expect(find.text('Hasil Rekomendasi Pintar'), findsOneWidget);
+    expect(find.textContaining('Terapkan ('), findsOneWidget);
+    await tester.tap(find.byIcon(LucideIcons.x).first);
+    await tester.pumpAndSettle();
+
+    // 2. GoalsPage
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: ArusTheme.light(),
+          home: const GoalsPage(),
+        ),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    expect(find.text('Target Tabungan'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 3. Unified SalaryDayPage (Gaji Rutin & Jadwal)
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appDatabaseProvider.overrideWithValue(db)],
+        child: MaterialApp(
+          theme: ArusTheme.light(),
+          home: const SalaryDayPage(),
+        ),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    expect(find.text('Gaji Rutin & Jadwal'), findsOneWidget);
+    expect(find.text('Atur / Edit Gaji Bulanan'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Alur Pengelolaan Gaji Terhubung'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Alur Pengelolaan Gaji Terhubung'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../core/money/money_formatter.dart';
+import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/service_providers.dart';
 import '../../../core/utils/date_utils.dart';
 import '../../../core/widgets/lanjo_ui.dart';
@@ -16,20 +17,28 @@ class PlansHubPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final settings = ref.watch(appSettingsProvider).valueOrNull;
     final sts = ref.watch(safeToSpendProvider).valueOrNull;
     final budgets = ref.watch(budgetProgressesProvider).valueOrNull ?? const [];
     final bills = ref.watch(activeBillOccurrencesProvider).valueOrNull ?? const [];
     final incomes =
         ref.watch(upcomingIncomeSchedulesProvider).valueOrNull ?? const [];
 
+    final salaryLabel = settings?.monthlySalary != null
+        ? MoneyFormatter.formatCompact(settings!.monthlySalary!)
+        : null;
+    final paydayLabel = settings?.paydayDay != null
+        ? 'Tgl ${settings!.paydayDay}'
+        : 'Akhir bulan';
+
     final controlGroup = <_PlanModuleItem>[
       (
         icon: LucideIcons.pieChart,
         color: context.lanjoPrimary,
-        title: 'Anggaran (Budget)',
+        title: 'Anggaran & Overview Dana',
         subtitle: budgets.isEmpty
-            ? 'Atur batas pengeluaran per kategori atau periode'
-            : '${budgets.length} anggaran aktif dipantau',
+            ? 'Chart alokasi dana, batas kategori, dan AI Auto-Budget'
+            : '${budgets.length} anggaran periode ini • Donut overview aktif',
         route: '/plans/budgets',
       ),
       (
@@ -44,10 +53,12 @@ class PlansHubPage extends ConsumerWidget {
       (
         icon: LucideIcons.banknote,
         color: ArusColors.income,
-        title: 'Salary Day',
-        subtitle: incomes.isEmpty
-            ? 'Bagi pemasukan gaji dengan 50/30/20 atau template custom'
-            : 'Jadwal ${incomes.first.bill.name} ${ArusDateUtils.formatShortDate(incomes.first.occurrence.dueDate)} • Alokasi 50/30/20',
+        title: 'Gaji Rutin & Jadwal',
+        subtitle: incomes.isNotEmpty
+            ? 'Gaji ${salaryLabel ?? MoneyFormatter.formatCompact(incomes.first.remainingAmount)} • Berikutnya ${ArusDateUtils.formatShortDate(incomes.first.occurrence.dueDate)}'
+            : (salaryLabel != null
+                ? 'Gaji $salaryLabel • $paydayLabel (${settings?.autoCreditSalary == true ? 'Otomatis masuk' : 'Manual'})'
+                : 'Atur nominal gaji, tanggal gajian, & pencatatan otomatis'),
         route: '/plans/salary-day',
       ),
     ];
@@ -57,7 +68,7 @@ class PlansHubPage extends ConsumerWidget {
         icon: LucideIcons.piggyBank,
         color: const Color(0xFF059669),
         title: 'Target Tabungan',
-        subtitle: 'Dana darurat, gadget, liburan, atau alokasi virtual',
+        subtitle: 'Kunci setoran rutin/bulan langsung dari Safe-to-Spend',
         route: '/plans/goals',
       ),
       (

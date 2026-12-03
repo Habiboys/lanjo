@@ -8,6 +8,8 @@ class AppSettings extends Table {
   TextColumn get baseCurrency => text().withDefault(const Constant('IDR'))();
   IntColumn get paydayDay => integer().nullable()();
   IntColumn get monthlySalary => integer().nullable()();
+  BoolColumn get autoCreditSalary =>
+      boolean().withDefault(const Constant(true))();
   TextColumn get defaultWalletId => text().nullable()();
   BoolColumn get onboardingCompleted =>
       boolean().withDefault(const Constant(false))();
@@ -324,6 +326,8 @@ class Goals extends Table {
   TextColumn get name => text()();
   IntColumn get targetAmount => integer()();
   IntColumn get currentAmount => integer().withDefault(const Constant(0))();
+  IntColumn get monthlyCommitment =>
+      integer().withDefault(const Constant(0))();
   DateTimeColumn get targetDate => dateTime().nullable()();
   TextColumn get sourceWalletId =>
       text().nullable().references(Accounts, #id, onDelete: KeyAction.setNull)();

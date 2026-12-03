@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/ledger_engine.dart';
 import '../../../core/errors/arus_exception.dart';
+import '../../../core/money/money_formatter.dart';
 import '../../../core/notifications/local_notification_service.dart';
 import '../../../core/utils/date_utils.dart';
 
@@ -45,6 +46,7 @@ class BillService {
     DateTime? endDate,
     bool isSubscription = false,
     String reminderOffsets = '7,3,1',
+    int? preferredDueDayOfMonth,
   }) async {
     if (name.trim().isEmpty) {
       throw const ValidationException('Nama tagihan tidak boleh kosong.');
@@ -67,7 +69,7 @@ class BillService {
               categoryId: categoryId,
               walletId: walletId,
               frequency: frequency,
-              dueDayOfMonth: Value(firstDueDate.day),
+              dueDayOfMonth: Value(preferredDueDayOfMonth ?? firstDueDate.day),
               startDate: firstDueDate,
               endDate: Value(endDate),
               isSubscription: Value(isSubscription),
@@ -111,6 +113,7 @@ class BillService {
     required String frequency,
     required DateTime dueDate,
     required bool isSubscription,
+    int? preferredDueDayOfMonth,
   }) async {
     if (name.trim().isEmpty) {
       throw const ValidationException('Nama tagihan tidak boleh kosong.');
@@ -139,7 +142,7 @@ class BillService {
           categoryId: Value(categoryId),
           walletId: Value(walletId),
           frequency: Value(frequency),
-          dueDayOfMonth: Value(dueDate.day),
+          dueDayOfMonth: Value(preferredDueDayOfMonth ?? dueDate.day),
           isSubscription: Value(isSubscription),
         ),
       );
@@ -484,5 +487,189 @@ class BillService {
         );
       }
     }
+  }
+
+  /// Synchronizes `appSettings` salary preferences with the recurring `Gaji Bulanan`
+  /// income schedule so changing payday, raise amount, or wallet keeps automation aligned.
+  Future<void> syncSalarySchedule({
+    required int? paydayDay,
+    required int? monthlySalary,
+    String? walletId,
+    required bool autoCreditSalary,
+    bool recordCurrentPeriodNow = false,
+    DateTime? now,
+  }) async {
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final cleanSalary =
+        (monthlySalary != null && monthlySalary > 0) ? monthlySalary : null;
+
+    await (db.update(db.appSettings)..where((s) => s.id.equals('default')))
+        .write(
+      AppSettingsCompanion(
+        paydayDay: Value(paydayDay),
+        monthlySalary: Value(cleanSalary),
+        autoCreditSalary: Value(autoCreditSalary),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+
+    final settings = await (db.select(db.appSettings)
+          ..where((s) => s.id.equals('default')))
+        .getSingleOrNull();
+    var resolvedWalletId = walletId ?? settings?.defaultWalletId;
+    if (resolvedWalletId == null) {
+      final firstAsset = await (db.select(db.accounts)
+            ..where((a) =>
+                a.isSystem.equals(false) &
+                a.isArchived.equals(false) &
+                a.accountClass.equals('asset'))
+            ..limit(1))
+          .getSingleOrNull();
+      resolvedWalletId = firstAsset?.id;
+    }
+
+    final activeIncomes = await (db.select(db.bills)
+          ..where((b) => b.isActive.equals(true) & b.kind.equals('income'))
+          ..orderBy([(b) => OrderingTerm.asc(b.createdAt)]))
+        .get();
+
+    if (cleanSalary == null || resolvedWalletId == null || !autoCreditSalary) {
+      for (final inc in activeIncomes) {
+        await cancelBill(inc.id);
+      }
+      return;
+    }
+
+    final anchorDay = paydayDay ?? 31;
+    final thisMonthPayday = ArusDateUtils.clampDayInMonth(
+      today.year,
+      today.month,
+      anchorDay,
+    );
+    final nextDue = recordCurrentPeriodNow
+        ? thisMonthPayday
+        : (thisMonthPayday.isAfter(today)
+            ? thisMonthPayday
+            : ArusDateUtils.nextDueDate(
+                thisMonthPayday,
+                'monthly',
+                preferredDayOfMonth: anchorDay,
+              ));
+
+    late String salaryBillId;
+    if (activeIncomes.isNotEmpty) {
+      final primary = activeIncomes.first;
+      salaryBillId = primary.id;
+      for (final extra in activeIncomes.skip(1)) {
+        await cancelBill(extra.id);
+      }
+      await updateBill(
+        billId: primary.id,
+        name: primary.name.isEmpty ? 'Gaji Bulanan' : primary.name,
+        estimatedAmount: cleanSalary,
+        categoryId: DefaultCategoryIds.salary,
+        walletId: resolvedWalletId,
+        frequency: 'monthly',
+        dueDate: nextDue,
+        isSubscription: false,
+        preferredDueDayOfMonth: anchorDay,
+      );
+      final openOcc = await (db.select(db.billOccurrences)
+            ..where((o) =>
+                o.billId.equals(primary.id) &
+                o.status.isIn(['upcoming', 'unpaid', 'overdue'])))
+          .get();
+      if (openOcc.isEmpty) {
+        final occId = _uuid.v4();
+        await db.into(db.billOccurrences).insert(
+              BillOccurrencesCompanion.insert(
+                id: occId,
+                billId: primary.id,
+                dueDate: nextDue,
+                expectedAmount: cleanSalary,
+                status: const Value('upcoming'),
+                updatedAt: DateTime.now(),
+              ),
+            );
+      }
+    } else {
+      salaryBillId = await createBill(
+        name: 'Gaji Bulanan',
+        kind: 'income',
+        estimatedAmount: cleanSalary,
+        categoryId: DefaultCategoryIds.salary,
+        walletId: resolvedWalletId,
+        frequency: 'monthly',
+        firstDueDate: nextDue,
+        reminderOffsets: '1,0',
+        preferredDueDayOfMonth: anchorDay,
+      );
+    }
+
+    if (recordCurrentPeriodNow) {
+      final openOccs = await (db.select(db.billOccurrences)
+            ..where((o) =>
+                o.billId.equals(salaryBillId) &
+                o.status.isIn(['upcoming', 'unpaid', 'overdue']))
+            ..orderBy([(o) => OrderingTerm.asc(o.dueDate)]))
+          .get();
+      if (openOccs.isNotEmpty) {
+        await confirmPayment(
+          occurrenceId: openOccs.first.id,
+          actualAmount: cleanSalary,
+          walletIdOverride: resolvedWalletId,
+          paidAt: ref,
+          allowNegativeBalance: true,
+        );
+      }
+    }
+  }
+
+  /// Automatically posts any due recurring income (salary) occurrences when
+  /// [AppSettings.autoCreditSalary] is enabled, idempotently via `billPayments`.
+  Future<List<({String billName, int amount, DateTime dueDate})>>
+      processDueAutoSalaries({DateTime? now}) async {
+    final settings = await (db.select(db.appSettings)
+          ..where((s) => s.id.equals('default')))
+        .getSingleOrNull();
+    if (settings != null && !settings.autoCreditSalary) {
+      return const [];
+    }
+
+    final ref = now ?? DateTime.now();
+    final todayEnd = DateTime(ref.year, ref.month, ref.day, 23, 59, 59);
+    final upcoming = await getUpcomingAndActiveOccurrences(kind: 'income');
+    final recorded = <({String billName, int amount, DateTime dueDate})>[];
+
+    for (final item in upcoming) {
+      if (item.occurrence.dueDate.isAfter(todayEnd)) continue;
+      if (item.remainingAmount <= 0) continue;
+
+      final existingPayment = await (db.select(db.billPayments)
+            ..where((p) => p.occurrenceId.equals(item.occurrence.id)))
+          .get();
+      if (existingPayment.isNotEmpty) continue;
+
+      await confirmPayment(
+        occurrenceId: item.occurrence.id,
+        actualAmount: item.remainingAmount,
+        paidAt: item.occurrence.dueDate,
+        allowNegativeBalance: true,
+      );
+      await _notifications.showImmediateAlert(
+        kind: 'income_schedule',
+        title: 'Gaji Otomatis Masuk',
+        body:
+            '${item.bill.name} (+${MoneyFormatter.format(item.remainingAmount)}) otomatis dicatat ke ${item.wallet?.name ?? 'dompet'}.',
+        deepLink: '/plans/salary-day',
+      );
+      recorded.add((
+        billName: item.bill.name,
+        amount: item.remainingAmount,
+        dueDate: item.occurrence.dueDate,
+      ));
+    }
+    return recorded;
   }
 }

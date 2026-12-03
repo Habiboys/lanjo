@@ -33,7 +33,10 @@ final budgetServiceProvider = Provider<BudgetService>((ref) {
 final budgetProgressesProvider =
     FutureProvider<List<BudgetProgress>>((ref) async {
   ref.watch(transactionsStreamProvider);
-  return ref.watch(budgetServiceProvider).getActiveBudgetProgresses();
+  final settings = ref.watch(appSettingsProvider).valueOrNull;
+  return ref
+      .watch(budgetServiceProvider)
+      .getActiveBudgetProgresses(paydayDay: settings?.paydayDay);
 });
 
 final billServiceProvider = Provider<BillService>((ref) {

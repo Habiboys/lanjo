@@ -8,7 +8,6 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/service_providers.dart';
-import '../../../core/utils/date_utils.dart';
 import '../../../core/widgets/amount_input_field.dart';
 import '../../../core/widgets/lanjo_ui.dart';
 
@@ -85,27 +84,19 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
           baseCurrency: Value(_currency),
           paydayDay: Value(_paydayDay),
           monthlySalary: Value(monthlySalary),
+          autoCreditSalary: Value(_scheduleSalaryReminder),
           defaultWalletId: Value(walletId),
           onboardingCompleted: const Value(true),
           updatedAt: Value(DateTime.now()),
         ),
       );
 
-      if (_scheduleSalaryReminder &&
-          _paydayDay != null &&
-          monthlySalary != null) {
-        final period = ArusDateUtils.currentFinancialPeriod(
-          paydayDay: _paydayDay,
-        );
-        await ref.read(billServiceProvider).createBill(
-              name: 'Gaji Bulanan',
-              kind: 'income',
-              estimatedAmount: monthlySalary,
-              categoryId: DefaultCategoryIds.salary,
+      if (monthlySalary != null) {
+        await ref.read(billServiceProvider).syncSalarySchedule(
+              paydayDay: _paydayDay,
+              monthlySalary: monthlySalary,
               walletId: walletId,
-              frequency: 'monthly',
-              firstDueDate: period.endExclusive,
-              reminderOffsets: '1,0',
+              autoCreditSalary: _scheduleSalaryReminder,
             );
       }
 
@@ -332,18 +323,17 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'Dipakai untuk pengingat jadwal gaji masuk di Salary Day (bukan tagihan) & preset pembagian gaji. Tidak otomatis menambah saldo sebelum gaji benar-benar masuk.',
+                                'Jika jadwal otomatis aktif, pemasukan gaji otomatis masuk ke dompet tiap tanggal gajian tiba dan periode anggaran ikut menyesuaikan. Bisa diedit kapan saja.',
                                 style: theme.textTheme.bodySmall,
                               ),
-                              if (_paydayDay != null &&
-                                  (int.tryParse(_salaryController.text.trim()) ??
-                                          0) >
-                                      0) ...[
+                              if ((int.tryParse(_salaryController.text.trim()) ??
+                                      0) >
+                                  0) ...[
                                 const SizedBox(height: 8),
                                 SwitchListTile(
                                   contentPadding: EdgeInsets.zero,
                                   title: const Text(
-                                    'Jadwalkan pengingat gajian bulanan',
+                                    'Otomatis catat pemasukan gaji tiap gajian',
                                   ),
                                   value: _scheduleSalaryReminder,
                                   onChanged: (v) => setState(

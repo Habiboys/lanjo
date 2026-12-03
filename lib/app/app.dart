@@ -50,7 +50,25 @@ class _ArusAppState extends ConsumerState<ArusApp> with WidgetsBindingObserver {
       // transaction notification while the app was in background.
       ref.read(smartInboxRevisionProvider.notifier).state++;
       _scanClipboardOnResume();
+      _runPeriodicAutomation();
     }
+  }
+
+  Future<void> _runPeriodicAutomation([int? paydayOverride]) async {
+    try {
+      final payday = paydayOverride ??
+          ref.read(appSettingsProvider).valueOrNull?.paydayDay;
+      final credited =
+          await ref.read(billServiceProvider).processDueAutoSalaries();
+      final rolledBudgets = await ref
+          .read(budgetServiceProvider)
+          .rolloverExpiredRecurringBudgets(paydayDay: payday);
+      if (mounted && (credited.isNotEmpty || rolledBudgets > 0)) {
+        ref.invalidate(budgetProgressesProvider);
+        ref.invalidate(upcomingIncomeSchedulesProvider);
+        ref.invalidate(safeToSpendProvider);
+      }
+    } catch (_) {}
   }
 
   Future<void> _scanClipboardOnResume() async {
@@ -127,6 +145,7 @@ class _ArusAppState extends ConsumerState<ArusApp> with WidgetsBindingObserver {
         enabled: settings.localNotificationsEnabled,
       );
       await ref.read(fcmServiceProvider).initialize(enabled: settings.fcmEnabled);
+      await _runPeriodicAutomation(settings.paydayDay);
     }
     await _scanClipboardOnResume();
   }

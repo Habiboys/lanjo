@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/notifications/local_notification_service.dart';
 import '../../../core/utils/date_utils.dart';
+import '../../safe_to_spend/domain/safe_to_spend_service.dart';
 
 class BudgetProgress {
   const BudgetProgress({
@@ -14,6 +15,7 @@ class BudgetProgress {
     required this.spentAmount,
     required this.effectiveLimit,
     required this.projectedEndSpend,
+    this.isExpired = false,
   });
 
   final BudgetRecord budget;
@@ -21,11 +23,61 @@ class BudgetProgress {
   final int spentAmount;
   final int effectiveLimit;
   final int projectedEndSpend;
+  final bool isExpired;
 
   int get remaining => effectiveLimit - spentAmount;
   double get ratio => effectiveLimit <= 0 ? 0 : spentAmount / effectiveLimit;
   bool get isWarning80 => ratio >= 0.8 && ratio < 1.0;
   bool get isExceeded => ratio >= 1.0;
+}
+
+class BudgetOverviewSlice {
+  const BudgetOverviewSlice({
+    required this.id,
+    required this.label,
+    required this.amount,
+    required this.plannedAmount,
+    required this.spentAmount,
+    required this.colorValue,
+    required this.kind,
+  });
+
+  final String id;
+  final String label;
+  final int amount;
+  final int plannedAmount;
+  final int spentAmount;
+  final int colorValue;
+  final String kind; // 'bill' | 'saving' | 'budget' | 'free'
+}
+
+class BudgetAllocationOverview {
+  const BudgetAllocationOverview({
+    required this.spendableLiquidBalance,
+    required this.monthlySalary,
+    required this.billsReserved,
+    required this.savingsReserved,
+    required this.categoryBudgetsRemaining,
+    required this.totalBudgetedLimit,
+    required this.totalBudgetedSpent,
+    required this.unallocatedFreeFunds,
+    required this.overAllocatedAmount,
+    required this.slices,
+  });
+
+  final int spendableLiquidBalance;
+  final int? monthlySalary;
+  final int billsReserved;
+  final int savingsReserved;
+  final int categoryBudgetsRemaining;
+  final int totalBudgetedLimit;
+  final int totalBudgetedSpent;
+  final int unallocatedFreeFunds;
+  final int overAllocatedAmount;
+  final List<BudgetOverviewSlice> slices;
+
+  int get totalAllocatedRemaining =>
+      billsReserved + savingsReserved + categoryBudgetsRemaining;
 }
 
 /// Deterministic budget tracking, forecasting, and 80%/100% warnings (FR-08).
@@ -36,6 +88,41 @@ class BudgetService {
   final AppDatabase db;
   final LocalNotificationService _notifications;
   final Uuid _uuid;
+
+  /// Resolves `[start, end]` bounds for a given [periodType] around [anchor].
+  static ({DateTime start, DateTime end}) resolvePeriodBounds({
+    required String periodType,
+    required DateTime anchor,
+    int? paydayDay,
+  }) {
+    if (periodType == 'daily') {
+      final start = DateTime(anchor.year, anchor.month, anchor.day);
+      return (
+        start: start,
+        end: start
+            .add(const Duration(days: 1))
+            .subtract(const Duration(seconds: 1)),
+      );
+    }
+    if (periodType == 'weekly') {
+      final start = DateTime(anchor.year, anchor.month, anchor.day)
+          .subtract(Duration(days: anchor.weekday - 1));
+      return (
+        start: start,
+        end: start
+            .add(const Duration(days: 7))
+            .subtract(const Duration(seconds: 1)),
+      );
+    }
+    final period = ArusDateUtils.currentFinancialPeriod(
+      now: anchor,
+      paydayDay: paydayDay,
+    );
+    return (
+      start: period.start,
+      end: period.endExclusive.subtract(const Duration(seconds: 1)),
+    );
+  }
 
   Future<String> createBudget({
     required String name,
@@ -92,8 +179,107 @@ class BudgetService {
     await (db.delete(db.budgets)..where((b) => b.id.equals(budgetId))).go();
   }
 
-  Future<List<BudgetProgress>> getActiveBudgetProgresses({DateTime? now}) async {
+  /// Automatically advances active recurring budgets (`daily`, `weekly`, `monthly`)
+  /// into the current period once their `endDate` has passed, carrying over unspent
+  /// limits when [BudgetRecord.rolloverEnabled] is true and preventing old-month
+  /// spending from leaking into a new month.
+  Future<int> rolloverExpiredRecurringBudgets({
+    DateTime? now,
+    int? paydayDay,
+  }) async {
     final ref = now ?? DateTime.now();
+    int? resolvedPayday = paydayDay;
+    if (resolvedPayday == null) {
+      final settings = await (db.select(db.appSettings)
+            ..where((s) => s.id.equals('default')))
+          .getSingleOrNull();
+      resolvedPayday = settings?.paydayDay;
+    }
+
+    final activeBudgets = await (db.select(db.budgets)
+          ..where((b) => b.isActive.equals(true)))
+        .get();
+
+    final nonExpiredKeys = activeBudgets
+        .where((b) => !ref.isAfter(b.endDate))
+        .map((b) => '${b.periodType}_${b.categoryId ?? 'all'}_${b.name}')
+        .toSet();
+
+    var rolledCount = 0;
+    for (final b in activeBudgets) {
+      if (b.periodType == 'custom') continue;
+      if (!ref.isAfter(b.endDate)) continue;
+
+      final target = resolvePeriodBounds(
+        periodType: b.periodType,
+        anchor: ref,
+        paydayDay: resolvedPayday,
+      );
+      final key = '${b.periodType}_${b.categoryId ?? 'all'}_${b.name}';
+      if (nonExpiredKeys.contains(key)) {
+        // An active budget for this period already exists; retire stale prior row.
+        await (db.update(db.budgets)..where((row) => row.id.equals(b.id)))
+            .write(const BudgetsCompanion(isActive: Value(false)));
+        continue;
+      }
+
+      var rollover = 0;
+      if (b.rolloverEnabled) {
+        final prevSpent = await computeSpentForPeriod(
+          categoryId: b.categoryId,
+          start: b.startDate,
+          end: b.endDate,
+        );
+        rollover = math.max(0, b.limitAmount + b.rolloverAmount - prevSpent);
+      }
+
+      await (db.update(db.budgets)..where((row) => row.id.equals(b.id)))
+          .write(
+        BudgetsCompanion(
+          startDate: Value(target.start),
+          endDate: Value(target.end),
+          rolloverAmount: Value(rollover),
+          alert80Sent: const Value(false),
+          alert100Sent: const Value(false),
+        ),
+      );
+      nonExpiredKeys.add(key);
+      rolledCount++;
+    }
+    return rolledCount;
+  }
+
+  /// Re-aligns all active `monthly` budgets to match the current [paydayDay] cycle.
+  Future<void> realignMonthlyBudgetsToPayday({
+    int? paydayDay,
+    DateTime? now,
+  }) async {
+    final target = resolvePeriodBounds(
+      periodType: 'monthly',
+      anchor: now ?? DateTime.now(),
+      paydayDay: paydayDay,
+    );
+    await (db.update(db.budgets)
+          ..where(
+            (b) => b.isActive.equals(true) & b.periodType.equals('monthly'),
+          ))
+        .write(
+      BudgetsCompanion(
+        startDate: Value(target.start),
+        endDate: Value(target.end),
+        alert80Sent: const Value(false),
+        alert100Sent: const Value(false),
+      ),
+    );
+  }
+
+  Future<List<BudgetProgress>> getActiveBudgetProgresses({
+    DateTime? now,
+    int? paydayDay,
+  }) async {
+    final ref = now ?? DateTime.now();
+    await rolloverExpiredRecurringBudgets(now: ref, paydayDay: paydayDay);
+
     final activeBudgets = await (db.select(db.budgets)
           ..where((b) => b.isActive.equals(true)))
         .get();
@@ -124,10 +310,172 @@ class BudgetService {
           spentAmount: spent,
           effectiveLimit: effectiveLimit,
           projectedEndSpend: projected,
+          isExpired: ref.isAfter(b.endDate),
         ),
       );
     }
     return result;
+  }
+
+  /// Creates or updates active monthly budgets atomically (used by AI Auto-Budget).
+  Future<void> applyMonthlyCategoryBudgets({
+    required List<({String name, String? categoryId, int limitAmount})> items,
+    int? paydayDay,
+    bool replaceExistingMonthly = false,
+  }) async {
+    final now = DateTime.now();
+    final period = resolvePeriodBounds(
+      periodType: 'monthly',
+      anchor: now,
+      paydayDay: paydayDay,
+    );
+
+    await db.transaction(() async {
+      final existingMonthly = await (db.select(db.budgets)
+            ..where(
+              (b) => b.isActive.equals(true) & b.periodType.equals('monthly'),
+            ))
+          .get();
+
+      if (replaceExistingMonthly) {
+        for (final old in existingMonthly) {
+          await (db.update(db.budgets)..where((b) => b.id.equals(old.id)))
+              .write(const BudgetsCompanion(isActive: Value(false)));
+        }
+      }
+
+      for (final item in items) {
+        if (item.limitAmount <= 0) continue;
+        final existingMatch = replaceExistingMonthly
+            ? null
+            : existingMonthly
+                .where((b) => b.categoryId == item.categoryId)
+                .firstOrNull;
+        if (existingMatch != null) {
+          await (db.update(db.budgets)
+                ..where((b) => b.id.equals(existingMatch.id)))
+              .write(
+            BudgetsCompanion(
+              name: Value(item.name.trim()),
+              limitAmount: Value(item.limitAmount),
+              startDate: Value(period.start),
+              endDate: Value(period.end),
+              alert80Sent: const Value(false),
+              alert100Sent: const Value(false),
+            ),
+          );
+        } else {
+          await db.into(db.budgets).insert(
+                BudgetsCompanion.insert(
+                  id: _uuid.v4(),
+                  name: item.name.trim(),
+                  categoryId: Value(item.categoryId),
+                  limitAmount: item.limitAmount,
+                  periodType: 'monthly',
+                  startDate: period.start,
+                  endDate: period.end,
+                  createdAt: now,
+                ),
+              );
+        }
+      }
+    });
+  }
+
+  /// Builds a conflict-free Donut overview reconciling Bills, Savings, Budgets, and Free Funds.
+  BudgetAllocationOverview buildAllocationOverview({
+    required SafeToSpendBreakdown sts,
+    required List<BudgetProgress> progresses,
+    int? monthlySalary,
+  }) {
+    final active = progresses.where((p) => !p.isExpired).toList();
+    final hasSpecific = active.any((p) => p.budget.categoryId != null);
+    final chartBudgets = hasSpecific
+        ? active.where((p) => p.budget.categoryId != null).toList()
+        : active;
+
+    final slices = <BudgetOverviewSlice>[];
+    if (sts.unpaidBillsCommitment > 0) {
+      slices.add(
+        BudgetOverviewSlice(
+          id: 'slice_bills',
+          label: 'Tagihan Terjadwal',
+          amount: sts.unpaidBillsCommitment,
+          plannedAmount: sts.unpaidBillsCommitment,
+          spentAmount: 0,
+          colorValue: 0xFFD97706,
+          kind: 'bill',
+        ),
+      );
+    }
+    if (sts.pendingGoalSavings > 0) {
+      slices.add(
+        BudgetOverviewSlice(
+          id: 'slice_savings',
+          label: 'Komitmen Tabungan',
+          amount: sts.pendingGoalSavings,
+          plannedAmount: sts.pendingGoalSavings,
+          spentAmount: 0,
+          colorValue: 0xFF059669,
+          kind: 'saving',
+        ),
+      );
+    }
+
+    var totalRemainingBudgets = 0;
+    var totalLimit = 0;
+    var totalSpent = 0;
+    for (final p in chartBudgets) {
+      final rem = math.max(0, p.effectiveLimit - p.spentAmount);
+      totalLimit += p.effectiveLimit;
+      totalSpent += p.spentAmount;
+      totalRemainingBudgets += rem;
+      slices.add(
+        BudgetOverviewSlice(
+          id: p.budget.id,
+          label: p.budget.name,
+          amount: rem,
+          plannedAmount: p.effectiveLimit,
+          spentAmount: p.spentAmount,
+          colorValue: p.category?.colorValue ?? 0xFF0D7A6F,
+          kind: 'budget',
+        ),
+      );
+    }
+
+    final totalAllocated =
+        sts.unpaidBillsCommitment + sts.pendingGoalSavings + totalRemainingBudgets;
+    final unallocated =
+        math.max(0, sts.spendableLiquidBalance - totalAllocated);
+    final overAllocated =
+        math.max(0, totalAllocated - sts.spendableLiquidBalance);
+
+    if (unallocated > 0) {
+      slices.add(
+        BudgetOverviewSlice(
+          id: 'slice_free',
+          label: 'Sisa Dana Bebas',
+          amount: unallocated,
+          plannedAmount: unallocated,
+          spentAmount: 0,
+          colorValue: 0xFF0284C7,
+          kind: 'free',
+        ),
+      );
+    }
+
+    return BudgetAllocationOverview(
+      spendableLiquidBalance: sts.spendableLiquidBalance,
+      monthlySalary: monthlySalary,
+      billsReserved: sts.unpaidBillsCommitment,
+      savingsReserved: sts.pendingGoalSavings,
+      categoryBudgetsRemaining: totalRemainingBudgets,
+      totalBudgetedLimit: totalLimit,
+      totalBudgetedSpent: totalSpent,
+      unallocatedFreeFunds: unallocated,
+      overAllocatedAmount: overAllocated,
+      slices: slices,
+    );
   }
 
   /// Sums posted expenses minus refunds for [categoryId] (including subcategories)

@@ -154,8 +154,21 @@ class SafeToSpendService {
         .where((a) => spendableWalletIds.contains(a.walletId))
         .fold<int>(0, (sum, a) => sum + a.amount);
 
-    // For goals linked to a dedicated savings wallet (not spendable), do not double-subtract!
-    var pendingGoalMonthly = 0;
+    final periodContributions = await (db.select(db.goalContributions)
+          ..where((c) =>
+              c.createdAt.isBiggerOrEqualValue(period.start) &
+              c.createdAt.isSmallerThanValue(period.endExclusive)))
+        .get();
+    final savedThisPeriodByGoal = <String, int>{};
+    for (final c in periodContributions) {
+      savedThisPeriodByGoal[c.goalId] =
+          (savedThisPeriodByGoal[c.goalId] ?? 0) + c.amount;
+    }
+
+    // Monthly goal commitments lock funds from Safe-to-Spend immediately (like
+    // recurring bills), offset by real deposits/locks recorded in this period so
+    // there is never double subtraction.
+    var remainingGoalMonthly = 0;
     for (final goal in activeGoals) {
       final isDedicatedSavings = goal.sourceWalletId != null &&
           !spendableWalletIds.contains(goal.sourceWalletId);
@@ -163,17 +176,29 @@ class SafeToSpendService {
 
       final remainingGoal = math.max(0, goal.targetAmount - goal.currentAmount);
       if (remainingGoal == 0) continue;
-      if (goal.targetDate != null) {
+
+      final savedThisPeriod = math.max(0, savedThisPeriodByGoal[goal.id] ?? 0);
+      var periodTarget = 0;
+      if (goal.monthlyCommitment > 0) {
+        periodTarget = math.min(
+          goal.monthlyCommitment,
+          remainingGoal + savedThisPeriod,
+        );
+      } else if (goal.targetDate != null) {
         final monthsLeft = math.max(
           1,
           ((goal.targetDate!.difference(ref).inDays) / 30).ceil(),
         );
-        pendingGoalMonthly += (remainingGoal / monthsLeft).ceil();
+        periodTarget =
+            ((remainingGoal + savedThisPeriod) / monthsLeft).ceil();
       }
+      if (periodTarget <= 0) continue;
+
+      remainingGoalMonthly += math.max(0, periodTarget - savedThisPeriod);
     }
 
     final pendingGoalSavings =
-        math.max(virtualAllocatedInSpendable, pendingGoalMonthly);
+        virtualAllocatedInSpendable + remainingGoalMonthly;
 
     final extraReserve = settings?.safeToSpendReserve ?? 0;
     final estimatedEssentials = settings?.safeToSpendEssentials ?? 0;

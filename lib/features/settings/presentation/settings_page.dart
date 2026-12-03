@@ -8,6 +8,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/money/money_formatter.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/service_providers.dart';
 import '../../../core/widgets/lanjo_ui.dart';
 
 /// Settings Hub covering all local profile, wallet, category, AI, notification,
@@ -24,7 +25,13 @@ class SettingsPage extends ConsumerWidget {
     final salaryCtrl = TextEditingController(
       text: settings.monthlySalary?.toString() ?? '',
     );
+    final wallets = ref.read(activeWalletsProvider);
     int? payday = settings.paydayDay;
+    bool autoCredit = settings.autoCreditSalary;
+    String? targetWalletId = settings.defaultWalletId != null &&
+            wallets.any((w) => w.id == settings.defaultWalletId)
+        ? settings.defaultWalletId
+        : (wallets.isNotEmpty ? wallets.first.id : null);
 
     await showDialog<void>(
       context: context,
@@ -62,9 +69,35 @@ class SettingsPage extends ConsumerWidget {
                   controller: salaryCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'Estimasi besar gaji bulanan (Rp)',
+                    labelText: 'Besar gaji bulanan (Rp)',
                     hintText: 'Contoh: 5000000',
                   ),
+                ),
+                if (wallets.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    isExpanded: true,
+                    value: targetWalletId,
+                    decoration: const InputDecoration(labelText: 'Dompet tujuan gaji'),
+                    items: [
+                      for (final w in wallets)
+                        DropdownMenuItem<String?>(
+                          value: w.id,
+                          child: Text(w.name, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => targetWalletId = v),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Otomatis catat gaji saat tanggal gajian'),
+                  subtitle: const Text(
+                    'Langsung masuk ke dompet tujuan ketika tanggal gajian tiba.',
+                  ),
+                  value: autoCredit,
+                  onChanged: (v) => setState(() => autoCredit = v),
                 ),
               ],
             ),
@@ -85,13 +118,22 @@ class SettingsPage extends ConsumerWidget {
                     nickname: Value(
                       nameCtrl.text.trim().isEmpty ? null : nameCtrl.text.trim(),
                     ),
-                    paydayDay: Value(payday),
-                    monthlySalary: Value(
-                      (salaryVal != null && salaryVal > 0) ? salaryVal : null,
-                    ),
+                    defaultWalletId: Value(targetWalletId),
                     updatedAt: Value(DateTime.now()),
                   ),
                 );
+                await ref.read(billServiceProvider).syncSalarySchedule(
+                      paydayDay: payday,
+                      monthlySalary: salaryVal,
+                      walletId: targetWalletId,
+                      autoCreditSalary: autoCredit,
+                    );
+                await ref
+                    .read(budgetServiceProvider)
+                    .realignMonthlyBudgetsToPayday(paydayDay: payday);
+                ref.invalidate(budgetProgressesProvider);
+                ref.invalidate(upcomingIncomeSchedulesProvider);
+                ref.invalidate(safeToSpendProvider);
                 if (ctx.mounted) Navigator.pop(ctx);
               },
               child: const Text('Simpan'),
